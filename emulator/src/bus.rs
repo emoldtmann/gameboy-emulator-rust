@@ -4,7 +4,7 @@ use std::io;
 use crate::{
     boot::BootRom,
     buttons::Buttons,
-    cartridge::Cartridge,
+    cartridge::{Cartridge, MBC1Cartridge},
     constants::{
         INTERRUPT_ENABLE_ADDRESS, INTERRUPT_REQUEST_ADDRESS, OAM_END_ADDRESS, OAM_START_ADDRESS,
         VRAM_END_ADDRESS, VRAM_START_ADDRESS,
@@ -27,7 +27,7 @@ pub trait FetchWrite {
 pub struct Bus<'a> {
     boot_rom: Option<BootRom>,
     boot_rom_enabled: Register8,
-    cartridge: Cartridge,
+    cartridge: MBC1Cartridge,
     wram: Ram,
     hram: Ram,
     pub interrupts: Interrupts,
@@ -75,7 +75,7 @@ const BUTTONS_REGISTER_ADDRESS: u16 = 0xFF00;
 const BOOTROM_DISABLE_REGISTER_ADDRESS: u16 = 0xFF50;
 
 impl<'a> Bus<'a> {
-    pub fn new(cartridge: Cartridge, gpu: Gpu<'a>, bootrom_path: Option<String>) -> Self {
+    pub fn new(cartridge: MBC1Cartridge, gpu: Gpu<'a>, bootrom_path: Option<String>) -> Self {
         let wram = Ram::new(0x2000, WRAM_START_ADDRESS);
         let hram = Ram::new(0x7F, HRAM_START_ADDRESS);
         let serial_transfer = 0u8;
@@ -87,7 +87,7 @@ impl<'a> Bus<'a> {
         };
 
         Bus {
-            boot_rom_enabled: if boot_rom.is_some() { 1 } else { 0 },
+            boot_rom_enabled: if boot_rom.is_some() { 0 } else { 1 },
             boot_rom,
             cartridge,
             wram,
@@ -138,7 +138,7 @@ impl<'a> Bus<'a> {
     }
 
     fn get_boot_rom_enabled(&self) -> bool {
-        self.boot_rom_enabled != 0
+        self.boot_rom_enabled == 0
     }
 }
 
@@ -162,7 +162,10 @@ impl<'a> FetchWrite for Bus<'a> {
         Ok(())
     }
 
-    fn write16(&mut self, _: u16, _: u16) -> std::io::Result<()> {
-        todo!()
+    fn write16(&mut self, address: u16, value: u16) -> std::io::Result<()> {
+        let target = self.get_address_target(address)?;
+        target.write16(address, value)?;
+
+        Ok(())
     }
 }

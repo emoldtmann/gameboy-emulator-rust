@@ -29,6 +29,7 @@ pub struct Cpu {
     l: u8,
     program_counter: u16,
     stack_pointer: u16,
+    halted: bool,
     disassembler: Disassembler,
 }
 
@@ -51,6 +52,7 @@ impl Cpu {
                 l: 0x4D,
                 program_counter: 0x100,
                 stack_pointer: 0xFFFE,
+                halted: false,
                 disassembler: Disassembler::new(disassemble),
             }
         } else {
@@ -65,13 +67,19 @@ impl Cpu {
                 l: 0,
                 program_counter: 0,
                 stack_pointer: 0,
+                halted: false,
                 disassembler: Disassembler::new(disassemble),
             }
         }
     }
     pub fn next(&mut self, bus: &mut Bus) -> std::io::Result<u8> {
         if bus.interrupts.interrupt_pending() {
+            self.halted = false;
             self.handle_interrupt(bus);
+        }
+        if self.halted {
+            bus.next(1);
+            return Ok(1);
         }
         let opcode = self.next_byte(bus)?;
         let (instruction, cycles) = self.decode_instruction(bus, opcode)?;
@@ -121,6 +129,7 @@ impl Cpu {
             Instruction::ADD(arithmetic_type) => self.add(bus, arithmetic_type),
             Instruction::ADC(target) => self.adc(bus, target),
             Instruction::SUB(target) => self.sub(bus, target),
+            Instruction::SBC(target) => self.sbc(bus, target),
             Instruction::RLA => self.rla(),
             Instruction::RLCA => self.rlca(),
             Instruction::CCF => self.ccf(),
@@ -129,6 +138,10 @@ impl Cpu {
             Instruction::EI => self.ei(bus),
             Instruction::DI => self.di(bus),
             Instruction::RETI => self.reti(bus),
+            Instruction::RRA => self.rra(),
+            Instruction::RRCA => self.rrca(),
+            Instruction::SCF => self.scf(),
+            Instruction::HALT => self.halt(),
             Instruction::PREFIX => self.prefix(bus),
             _ => return Err(io::Error::new(ErrorKind::Unsupported, "error")),
         }
@@ -324,6 +337,10 @@ impl Cpu {
         self.write_arithmetic_word_target(target, value);
     }
 
+    fn halt(&mut self) {
+        self.halted = true;
+    }
+
     fn call(&mut self, bus: &mut Bus, condition: JumpCondition) {
         let address = self.next_word(bus).unwrap();
 
@@ -344,6 +361,12 @@ impl Cpu {
             let destination_address = (address & 0x00FF) | 0xFE00;
             bus.write8(destination_address, value).unwrap();
         }
+    }
+
+    fn scf(&mut self) {
+        self.set_carry(true);
+        self.set_subtract(false);
+        self.set_halfcarry(false);
     }
 
     fn daa(&mut self) {
@@ -412,6 +435,33 @@ impl Cpu {
         self.set_subtract(false);
     }
 
+    fn rra(&mut self) {
+        let a = self.a;
+
+        let newcarry = (a & 1) != 0;
+        let oldcarry = self.carry() as u8;
+
+        self.set_a((a >> 1) | (oldcarry << 7));
+
+        self.set_carry(newcarry);
+        self.set_zero(false);
+        self.set_halfcarry(false);
+        self.set_subtract(false);
+    }
+
+    fn rrca(&mut self) {
+        let a = self.a;
+
+        let c = a & 1;
+
+        self.set_a((a >> 1) | (c << 7));
+
+        self.set_carry(c != 0);
+        self.set_zero(false);
+        self.set_halfcarry(false);
+        self.set_subtract(false);
+    }
+
     fn rl(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
         let carry = self.carry() as u8;
         let value = self.read_arithmetic_byte_target(bus, target);
@@ -426,6 +476,20 @@ impl Cpu {
         self.set_subtract(false);
 
         self.write_arithmetic_byte_target(bus, target, result);
+    }
+
+    fn rr(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
+        let carry = self.carry() as u8;
+        let value = self.read_arithmetic_byte_target(bus, target);
+
+        self.set_carry(value & 0x1 != 0);
+
+        let result = (value >> 1) | (carry << 7);
+
+        self.set_zero(result == 0);
+
+        self.set_subtract(false);
+        self.set_halfcarry(false);
     }
 
     fn bit(&mut self, bus: &mut Bus, target: ArithmeticByteTarget, n: u8) {
@@ -449,10 +513,25 @@ impl Cpu {
             Instruction::RES(n) => self.res(bus, target, n),
             Instruction::BIT(n) => self.bit(bus, target, n),
             Instruction::RL => self.rl(bus, target),
+            Instruction::RR => self.rr(bus, target),
             Instruction::SLA => self.sla(bus, target),
             Instruction::SRL => self.srl(bus, target),
+            Instruction::SRA => self.sra(bus, target),
+            Instruction::RLC => self.rlc(bus, target),
             _ => panic!("Prefix Instruction unsupported: {:#X}", opcode),
         }
+    }
+
+    fn rlc(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
+        let value = self.read_arithmetic_byte_target(bus, target);
+        self.set_carry(value & 0x80 != 0);
+
+        let result: u8 = (value << 1) | (value >> 7);
+
+        self.set_zero(result == 0);
+
+        self.set_subtract(false);
+        self.set_halfcarry(false);
     }
 
     fn ccf(&mut self) {
@@ -479,6 +558,20 @@ impl Cpu {
 
         let result = value << 1;
         self.set_zero(result == 0);
+        self.set_subtract(false);
+        self.set_halfcarry(false);
+
+        self.write_arithmetic_byte_target(bus, target, result);
+    }
+
+    fn sra(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
+        let value = self.read_arithmetic_byte_target(bus, target);
+        self.set_carry(value & 1 != 0);
+
+        let result = (value >> 1) | (value & 0x80);
+
+        self.set_zero(result == 0);
+
         self.set_subtract(false);
         self.set_halfcarry(false);
 
@@ -564,6 +657,22 @@ impl Cpu {
                 self.set_halfcarry((hl & 0x07FF) + (value & 0x07FF) > 0x07FF)
             }
         }
+    }
+
+    fn sbc(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
+        let value = self.read_arithmetic_byte_target(bus, target);
+        let x = self.a as u32;
+        let y = value as u32;
+        let carry = self.carry() as u32;
+
+        let r = x.wrapping_sub(y).wrapping_sub(carry);
+
+        let rb = r as u8;
+
+        self.set_zero(rb == 0);
+        self.set_halfcarry((x ^ y ^ r) & 0x10 != 0);
+        self.set_carry(r & 0x100 != 0);
+        self.set_subtract(true);
     }
 
     fn sub(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
@@ -723,6 +832,11 @@ impl Cpu {
                 let source_value = match source {
                     LoadWordSource::N16 => self.next_word(bus).unwrap(),
                     LoadWordSource::SP => self.stack_pointer,
+                    LoadWordSource::SPN8 => {
+                        let value = self.next_byte(bus).unwrap();
+
+                        self.stack_pointer + value as u16
+                    }
                 };
                 match target {
                     LoadWordTarget::HL => self.set_hl(source_value),

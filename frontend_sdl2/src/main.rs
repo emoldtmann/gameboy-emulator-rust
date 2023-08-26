@@ -1,6 +1,6 @@
 use clap::Parser;
 use emulator::bus::Bus;
-use emulator::cartridge::Cartridge;
+use emulator::cartridge::{Cartridge, MBC1Cartridge};
 use emulator::constants::{BATCH_DURATION_MS, GRANULARITY};
 use emulator::cpu::Cpu;
 use emulator::gpu::Gpu;
@@ -34,7 +34,8 @@ fn main() {
 
     let skip_boot = cli.boot_rom.is_none();
     let mut cpu = Cpu::new(skip_boot, cli.disassemble);
-    let cartridge = Cartridge::new(cli.file.as_str());
+    let cartridge = MBC1Cartridge::new(cli.file.as_str());
+    println!("{}", cartridge.header.title);
     let gpu = Gpu::new(&mut display);
     let mut bus = Bus::new(cartridge, gpu, cli.boot_rom);
 

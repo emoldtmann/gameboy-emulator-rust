@@ -14,6 +14,40 @@ impl Ram {
             address_offset,
         }
     }
+
+    pub fn fetch8_big(&mut self, address: u32) -> Result<u8, std::io::Error> {
+        let address = address - self.address_offset as u32;
+        Ok((*self.buffer)[(address) as usize])
+    }
+
+    pub fn fetch16_big(&mut self, address: u32) -> Result<u16, std::io::Error> {
+        let address = address - self.address_offset as u32;
+
+        let val1 = (*self.buffer)[(address + 1) as usize];
+        let val2 = (*self.buffer)[(address) as usize];
+
+        let value = ((val1 as u16) << 8) | (val2 as u16);
+
+        Ok(value)
+    }
+
+    pub fn write8_big(&mut self, address: u32, value: u8) -> std::io::Result<()> {
+        let address = address - self.address_offset as u32;
+        (*self.buffer)[(address) as usize] = value;
+
+        Ok(())
+    }
+
+    pub fn write16_big(&mut self, address: u32, value: u16) -> std::io::Result<()> {
+        let address = address - self.address_offset as u32;
+        let val1 = (value & 0x00FF) as u8;
+        let val2 = ((value & 0xFF00) >> 8) as u8;
+
+        (*self.buffer)[address as usize] = val1;
+        (*self.buffer)[(address + 1) as usize] = val2;
+
+        Ok(())
+    }
 }
 
 impl FetchWrite for Ram {

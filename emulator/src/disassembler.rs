@@ -233,6 +233,11 @@ pub fn disassemble_instruction(i: Instruction, bus: &mut Bus, pc: u16) -> String
                     format!("{:#X}", value)
                 }
                 LoadWordSource::SP => String::from("SP"),
+                LoadWordSource::SPN8 => {
+                    let value = bus.fetch8(pc + 1).unwrap();
+
+                    format!("SP + {:#X}", value)
+                }
             };
 
             let target_string = match target {
