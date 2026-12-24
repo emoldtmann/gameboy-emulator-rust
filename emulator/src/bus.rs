@@ -28,7 +28,6 @@ pub struct Bus<'a> {
     boot_rom_enabled: Register8,
     cartridge: Box<dyn FetchWrite>,
     wram: Ram,
-    echo_wram: Ram,
     hram: Ram,
     pub interrupts: Interrupts,
     pub gpu: Gpu<'a>,
@@ -78,7 +77,6 @@ impl<'a> Bus<'a> {
     pub fn new(cartridge: Box<dyn FetchWrite>, gpu: Gpu<'a>, bootrom_path: Option<String>) -> Self {
         let wram = Ram::new(0x2000, WRAM_START_ADDRESS);
         let hram = Ram::new(0x7F, HRAM_START_ADDRESS);
-        let echo_wram = Ram::new(0xE00, ECHO_WRAM_START_ADDRESS);
         let serial_transfer = 0u8;
         let serial_control = 0u8;
         let spu = Spu::new();
@@ -92,7 +90,6 @@ impl<'a> Bus<'a> {
             boot_rom,
             cartridge,
             wram,
-            echo_wram,
             hram,
             interrupts: Interrupts::new(),
             gpu,
@@ -123,7 +120,6 @@ impl<'a> Bus<'a> {
             VRAM_START_ADDRESS..=VRAM_END_ADDRESS => Ok(&mut self.gpu),
             ERAM_START_ADDRESS..=ERAM_END_ADDRESS => Ok(self.cartridge.as_mut()),
             WRAM_START_ADDRESS..=WRAM_END_ADDRESS => Ok(&mut self.wram),
-            ECHO_WRAM_START_ADDRESS..=ECHO_WRAM_END_ADDRESS => Ok(&mut self.echo_wram),
             OAM_START_ADDRESS..=OAM_END_ADDRESS => Ok(&mut self.gpu),
             HRAM_START_ADDRESS..=HRAM_END_ADDRESS => Ok(&mut self.hram),
             INTERRUPT_REQUEST_ADDRESS => Ok(&mut self.interrupts),
@@ -149,18 +145,21 @@ impl<'a> Bus<'a> {
 
 impl<'a> FetchWrite for Bus<'a> {
     fn fetch8(&mut self, address: u16) -> io::Result<u8> {
+        let address = resolve_echo(address);
         let target = self.get_address_target(address)?;
 
         target.fetch8(address)
     }
 
     fn fetch16(&mut self, address: u16) -> io::Result<u16> {
+        let address = resolve_echo(address);
         let target = self.get_address_target(address)?;
 
         target.fetch16(address)
     }
 
     fn write8(&mut self, address: u16, value: u8) -> std::io::Result<()> {
+        let address = resolve_echo(address);
         let target = self.get_address_target(address)?;
         target.write8(address, value)?;
 
@@ -168,9 +167,19 @@ impl<'a> FetchWrite for Bus<'a> {
     }
 
     fn write16(&mut self, address: u16, value: u16) -> std::io::Result<()> {
+        let address = resolve_echo(address);
         let target = self.get_address_target(address)?;
         target.write16(address, value)?;
 
         Ok(())
+    }
+}
+
+fn resolve_echo(address: u16) -> u16 {
+    match address {
+        ECHO_WRAM_START_ADDRESS..=ECHO_WRAM_END_ADDRESS => {
+            address - ECHO_WRAM_START_ADDRESS + WRAM_START_ADDRESS
+        }
+        _ => address,
     }
 }
