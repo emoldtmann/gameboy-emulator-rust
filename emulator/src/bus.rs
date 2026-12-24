@@ -2,14 +2,14 @@
 use std::io;
 
 use crate::{
-    apu::Spu,
+    apu::Apu,
     boot::BootRom,
     buttons::Buttons,
     constants::{
         INTERRUPT_ENABLE_ADDRESS, INTERRUPT_REQUEST_ADDRESS, OAM_END_ADDRESS, OAM_START_ADDRESS,
         VRAM_END_ADDRESS, VRAM_START_ADDRESS,
     },
-    gpu::Gpu,
+    gpu::{Gpu, DMA_ADDRESS},
     interrupts::Interrupts,
     ram::Ram,
     register::Register8,
@@ -33,7 +33,7 @@ pub struct Bus<'a> {
     pub gpu: Gpu<'a>,
     serial_transfer: Register8,
     serial_control: Register8,
-    spu: Spu,
+    apu: Apu,
     null: u8,
     timer: Timer,
     pub buttons: Buttons,
@@ -60,8 +60,8 @@ const TIMER_END_ADDRESS: u16 = 0xFF07;
 const GPU_REGISTER_START_ADDRESS: u16 = 0xFF40;
 const GPU_REGISTER_END_ADDRESS: u16 = 0xFF4B;
 
-const SPU_REGISTER_START_ADDRESS: u16 = 0xFF24;
-const SPU_REGISTER_END_ADDRESS: u16 = 0xFF26;
+const APU_REGISTER_START_ADDRESS: u16 = 0xFF24;
+const APU_REGISTER_END_ADDRESS: u16 = 0xFF26;
 
 const SERIAL_TRANSFER_REGISTER_ADDRESS: u16 = 0xFF01;
 const SERIAL_CONTROL_REGISTER_ADDRESS: u16 = 0xFF02;
@@ -79,7 +79,7 @@ impl<'a> Bus<'a> {
         let hram = Ram::new(0x7F, HRAM_START_ADDRESS);
         let serial_transfer = 0u8;
         let serial_control = 0u8;
-        let spu = Spu::new();
+        let apu = Apu::new();
         let boot_rom = match bootrom_path {
             Some(path) => Some(BootRom::new(path)),
             None => None,
@@ -95,7 +95,7 @@ impl<'a> Bus<'a> {
             gpu,
             serial_control,
             serial_transfer,
-            spu,
+            apu,
             null: 0,
             timer: Timer::new(),
             buttons: Buttons::new(),
@@ -129,7 +129,7 @@ impl<'a> Bus<'a> {
             BUTTONS_REGISTER_ADDRESS => Ok(&mut self.buttons),
             BOOTROM_DISABLE_REGISTER_ADDRESS => Ok(&mut self.boot_rom_enabled),
             GPU_REGISTER_START_ADDRESS..=GPU_REGISTER_END_ADDRESS => Ok(&mut self.gpu),
-            SPU_REGISTER_START_ADDRESS..=SPU_REGISTER_END_ADDRESS => Ok(&mut self.spu),
+            APU_REGISTER_START_ADDRESS..=APU_REGISTER_END_ADDRESS => Ok(&mut self.apu),
             TIMER_START_ADDRESS..=TIMER_END_ADDRESS => Ok(&mut self.timer),
             _ => {
                 self.null = 0xFF;
@@ -140,6 +140,17 @@ impl<'a> Bus<'a> {
 
     fn get_boot_rom_enabled(&self) -> bool {
         self.boot_rom_enabled == 0
+    }
+
+    fn dma_transfer(&mut self, source_page: u8) -> io::Result<()> {
+        let source = (source_page as u16) << 8;
+
+        for offset in 0..0xA0 {
+            let value = self.fetch8(source + offset)?;
+            self.write8(OAM_START_ADDRESS + offset, value)?;
+        }
+
+        Ok(())
     }
 }
 
@@ -162,6 +173,10 @@ impl<'a> FetchWrite for Bus<'a> {
         let address = resolve_echo(address);
         let target = self.get_address_target(address)?;
         target.write8(address, value)?;
+
+        if address == DMA_ADDRESS {
+            self.dma_transfer(value)?;
+        }
 
         Ok(())
     }

@@ -160,7 +160,8 @@ impl FetchWrite for STAT {
     }
 
     fn write8(&mut self, address: u16, value: u8) -> std::io::Result<()> {
-        self.value.write8(address, value)
+        self.value = (value & 0x78) | (self.value & 0x07);
+        Ok(())
     }
 
     fn write16(&mut self, address: u16, value: u16) -> std::io::Result<()> {

@@ -5,6 +5,7 @@ use emulator::constants::{BATCH_DURATION_MS, GRANULARITY};
 use emulator::cpu::Cpu;
 use emulator::gpu::Gpu;
 use frontend::{Frontend, FrontendStatus};
+use std::path::Path;
 use std::{sync::mpsc::channel, time::Duration};
 
 mod frontend;
@@ -34,7 +35,8 @@ fn main() {
 
     let skip_boot = cli.boot_rom.is_none();
     let mut cpu = Cpu::new(skip_boot, cli.disassemble);
-    let cartridge = new_cartridge(cli.file.as_str());
+    let rom_path = Path::new(cli.file.as_str());
+    let cartridge = new_cartridge(rom_path);
     let gpu = Gpu::new(&mut display);
     let mut bus = Bus::new(cartridge, gpu, cli.boot_rom);
 

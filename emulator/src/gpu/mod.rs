@@ -27,7 +27,7 @@ const SCY_ADDRESS: u16 = 0xFF42;
 const SCX_ADDRESS: u16 = 0xFF43;
 const LY_ADDRESS: u16 = 0xFF44;
 const LYC_ADDRESS: u16 = 0xFF45;
-const DMA_ADDRESS: u16 = 0xFF46;
+pub const DMA_ADDRESS: u16 = 0xFF46;
 const BGP_ADDRESS: u16 = 0xFF47;
 const OBP0_ADDRESS: u16 = 0xFF48;
 const OBP1_ADDRESS: u16 = 0xFF49;
@@ -120,10 +120,6 @@ impl<'a> Gpu<'a> {
         }
     }
 
-    pub fn get_dma(&self) -> u8 {
-        self.dma
-    }
-
     pub fn next(&mut self, cycles: u8, interrupts: &mut Interrupts) {
         self.modeclock += cycles as u32;
 
@@ -142,13 +138,6 @@ impl<'a> Gpu<'a> {
                     if self.stat.get_mode_hblank_interrupt() {
                         interrupts.set_lcd_stat_request(true);
                     }
-
-                    if self.stat.get_lyc_coincidence_interrupt() && self.stat.get_lyc_coincidence()
-                    {
-                        interrupts.set_lcd_stat_request(true);
-                    }
-
-                    self.stat.set_lyc_match(self.stat.get_lyc_coincidence());
                 }
             }
             Mode::HBlank => {
@@ -191,6 +180,8 @@ impl<'a> Gpu<'a> {
                 }
             }
         }
+
+        self.update_lyc(interrupts);
     }
 
     fn present_image(&mut self) {
@@ -331,8 +322,8 @@ impl<'a> Gpu<'a> {
             return (DmgColor::White, false);
         }
 
-        let pixel_x = ((x as u32 + self.wx as u32 - 7) % 8) as u8;
-        let pixel_y = ((y as u32 + self.wy as u32) % 8) as u8;
+        let pixel_x = ((x as u32 + 7 - self.wx as u32) % 8) as u8;
+        let pixel_y = ((y - self.wy) as u32 % 8) as u8;
 
         let line_pixels = self.get_bg_tile_line(tile_index.unwrap(), pixel_y);
         let pixel_color = self.get_line_pixel_color(line_pixels, pixel_x);
@@ -376,11 +367,11 @@ impl<'a> Gpu<'a> {
     }
 
     fn get_win_tile_index(&mut self, x: u8, y: u8) -> Option<u8> {
-        if x < self.wx - 7 || y < self.wy {
+        if x + 7 < self.wx || y < self.wy {
             return None;
         }
 
-        let win_x = x - (self.wx - 7);
+        let win_x = x + 7 - self.wx;
         let win_y = y - self.wy;
 
         let tile_x = win_x / 8;
@@ -429,6 +420,16 @@ impl<'a> Gpu<'a> {
             3 => DmgColor::Black,
             _ => panic!("Unsupported color value"),
         }
+    }
+
+    fn update_lyc(&mut self, interrupts: &mut Interrupts) {
+        let matches = self.ly == self.lyc;
+        let is_new = matches && !self.stat.get_lyc_coincidence();
+
+        if is_new && self.stat.get_lyc_coincidence_interrupt() {
+            interrupts.set_lcd_stat_request(true);
+        }
+        self.stat.set_lyc_match(matches);
     }
 }
 

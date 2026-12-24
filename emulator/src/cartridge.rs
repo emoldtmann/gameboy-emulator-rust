@@ -2,6 +2,7 @@ use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
     ops::BitOr,
+    path::{Path, PathBuf},
     str::FromStr,
 };
 
@@ -93,7 +94,7 @@ impl CartridgeVariant {
 
 pub trait Cartridge: FetchWrite {}
 
-pub fn new_cartridge(path: &str) -> Box<dyn FetchWrite> {
+pub fn new_cartridge(path: &Path) -> Box<dyn FetchWrite> {
     let mut file = File::open(path).unwrap();
     let file_size = file.metadata().unwrap().len() as usize;
     let mut rom = Ram::new(file_size, 0);
@@ -102,7 +103,7 @@ pub fn new_cartridge(path: &str) -> Box<dyn FetchWrite> {
 
     return match header.version {
         CartridgeVariant::ROM(_) => Box::new(RomCartridge::new(header, &mut file)),
-        CartridgeVariant::MBC1(_) => Box::new(MBC1Cartridge::new(header, &mut file)),
+        CartridgeVariant::MBC1(_) => Box::new(MBC1Cartridge::new(header, &mut file, path)),
         _ => panic!("Unsupported cartridge variant: "),
     };
 }
@@ -157,6 +158,18 @@ impl CartridgeHeader {
             0x54 => 96,
             _ => 0,
         }
+    }
+
+    fn get_ram_byte_count(&self) -> usize {
+        match self.ram_size {
+            0x2 => 0x2000,
+            0x3 => 0x8000,
+            _ => 0,
+        }
+    }
+
+    fn has_battery(&self) -> bool {
+        matches!(self.version, CartridgeVariant::MBC1(f) if f & CartridgeFeature::Battery as u8 != 0)
     }
 }
 
@@ -242,23 +255,33 @@ pub struct MBC1Cartridge {
     ram_bank_number: u8,
     rom_banking_mode: bool,
     rom_bank_offset: u32,
+    save_path: Option<PathBuf>,
 }
 
 impl MBC1Cartridge {
-    pub fn new(header: CartridgeHeader, file: &mut File) -> Self {
+    pub fn new(header: CartridgeHeader, file: &mut File, rom_path: &Path) -> Self {
         let file_size = file.metadata().unwrap().len() as usize;
         let mut rom = Ram::new(file_size, 0);
+        let mut eram = Ram::new(header.get_ram_byte_count(), ERAM_ADDRESS_OFFSET);
+        let save_path = header.has_battery().then(|| rom_path.with_extension("sav"));
+
+        if let Some(Ok(save)) = save_path.as_ref().map(std::fs::read) {
+            let len = save.len().min(eram.buffer.len());
+            eram.buffer[..len].copy_from_slice(&save[..len]);
+        }
+
         file.read_exact(&mut rom.buffer).unwrap();
 
         MBC1Cartridge {
             rom,
-            eram: Ram::new(0x2000, ERAM_ADDRESS_OFFSET),
+            eram,
             enable_ram: false,
             header,
             rom_bank_number: 1,
             ram_bank_number: 1,
             rom_banking_mode: true,
             rom_bank_offset: 0 as u32,
+            save_path,
         }
     }
 
@@ -278,6 +301,21 @@ impl MBC1Cartridge {
 
         self.rom_bank_offset = rom_offset as u32;
     }
+
+    fn ram_index(&self, address: u16) -> Option<usize> {
+        if !self.enable_ram || self.eram.buffer.is_empty() {
+            return None;
+        }
+
+        let bank = if self.rom_banking_mode {
+            0
+        } else {
+            self.ram_bank_number as usize
+        };
+        let index = bank * RAM_BANK_SIZE as usize + (address - ERAM_ADDRESS_OFFSET) as usize;
+
+        Some(index % self.eram.buffer.len())
+    }
 }
 
 impl FetchWrite for MBC1Cartridge {
@@ -287,9 +325,9 @@ impl FetchWrite for MBC1Cartridge {
         } else if address < ERAM_ADDRESS_OFFSET {
             self.rom.fetch8_big(address as u32 + self.rom_bank_offset)
         } else {
-            self.eram.fetch8_big(
-                address as u32 + (RAM_BANK_SIZE as u32 * (self.ram_bank_number as u32 - 1)),
-            )
+            Ok(self
+                .ram_index(address)
+                .map_or(0xFF, |index| self.eram.buffer[index]))
         }
     }
 
@@ -299,20 +337,17 @@ impl FetchWrite for MBC1Cartridge {
         } else if address < ERAM_ADDRESS_OFFSET {
             self.rom.fetch16_big(address as u32 + self.rom_bank_offset)
         } else {
-            self.eram.fetch16_big(
-                address as u32 + (RAM_BANK_SIZE as u32 * (self.ram_bank_number as u32 - 1)),
-            )
+            Ok(u16::from_le_bytes([
+                self.fetch8(address)?,
+                self.fetch8(address + 1)?,
+            ]))
         }
     }
 
     fn write8(&mut self, address: u16, value: u8) -> std::io::Result<()> {
         match address {
             a if a < 0x2000 => {
-                if value & ENABLE_RAM_VALUE == ENABLE_RAM_VALUE {
-                    self.enable_ram = true;
-                } else {
-                    self.enable_ram = false;
-                }
+                self.enable_ram = value & 0x0F == ENABLE_RAM_VALUE;
             }
             a if a >= 0x2000 && a < 0x4000 => {
                 let mut bank_nr = value & 0x1F;
@@ -325,22 +360,18 @@ impl FetchWrite for MBC1Cartridge {
                 self.set_rom_bank_nr(current | bank_nr);
             }
             a if a >= 0x4000 && a < 0x6000 => {
-                if self.rom_banking_mode {
-                    let current = self.rom_bank_number & !0x60;
-                    self.set_rom_bank_nr(current | ((value << 5) & 0x60));
-                } else {
-                    self.ram_bank_number = value & 0x3;
-                }
+                self.ram_bank_number = value & 0x3;
+                let current = self.rom_bank_number & !0x60;
+                self.set_rom_bank_nr(current | ((value << 5) & 0x60));
             }
             a if a >= 0x6000 && a < 0x8000 => {
                 self.rom_banking_mode = value & 1 == 0;
             }
             _ => {
                 if self.enable_ram {
-                    self.eram.write8_big(
-                        address as u32 + (RAM_BANK_SIZE as u32 * (self.ram_bank_number as u32 - 1)),
-                        value,
-                    )?;
+                    if let Some(index) = self.ram_index(address) {
+                        self.eram.buffer[index] = value;
+                    }
                 }
             }
         }
@@ -349,14 +380,20 @@ impl FetchWrite for MBC1Cartridge {
     }
 
     fn write16(&mut self, address: u16, value: u16) -> std::io::Result<()> {
-        if address < ERAM_ADDRESS_OFFSET {
-            panic!("Cannot write to cartridge ROM!")
-        }
-
-        self.eram.write16(address, value)?;
-
-        Ok(())
+        let [low, high] = value.to_le_bytes();
+        self.write8(address, low)?;
+        self.write8(address + 1, high)
     }
 }
 
 impl Cartridge for MBC1Cartridge {}
+
+impl Drop for MBC1Cartridge {
+    fn drop(&mut self) {
+        if let Some(path) = &self.save_path {
+            if let Err(error) = std::fs::write(path, &self.eram.buffer) {
+                eprintln!("Could not write {}: {}", path.display(), error);
+            }
+        }
+    }
+}

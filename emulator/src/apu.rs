@@ -6,15 +6,15 @@ const NR50_ADDRESS: u16 = 0xFF24;
 const NR51_ADDRESS: u16 = 0xFF25;
 const NR52_ADDRESS: u16 = 0xFF26;
 
-pub struct Spu {
+pub struct Apu {
     nr50: u8,
     nr51: u8,
     nr52: u8,
 }
 
-impl Spu {
+impl Apu {
     pub fn new() -> Self {
-        Spu {
+        Apu {
             nr50: 0,
             nr51: 0,
             nr52: 0,
@@ -31,7 +31,7 @@ impl Spu {
     }
 }
 
-impl FetchWrite for Spu {
+impl FetchWrite for Apu {
     fn fetch8(&mut self, address: u16) -> Result<u8, std::io::Error> {
         let target = self.get_address_target(address)?;
 
