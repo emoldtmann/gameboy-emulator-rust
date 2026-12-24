@@ -1,3 +1,4 @@
+mod apu;
 mod boot;
 pub mod bus;
 pub mod buttons;
@@ -9,5 +10,4 @@ pub mod gpu;
 mod interrupts;
 mod ram;
 pub mod register;
-mod spu;
 mod timer;

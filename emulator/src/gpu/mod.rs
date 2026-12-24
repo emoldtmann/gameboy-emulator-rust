@@ -260,35 +260,44 @@ impl<'a> Gpu<'a> {
             let flip_x = (1 << 5) & attrs != 0;
             let flip_y = (1 << 6) & attrs != 0;
             let bg_win_over_obj = (1 << 7) & attrs != 0;
+            let is_large_obj = self.lcdc.get_obj_size();
+            let height = if is_large_obj { 15 } else { 7 };
 
             if bg_win_over_obj && bg_opaque && color != DmgColor::White {
                 continue;
             }
 
-            if x as i32 >= x_position && (x as i32) < x_position + 8 {
-                if self.lcdc.get_obj_size() && (y as i32) < (y_position + 8) {
-                    tile_index &= 0xFE;
-                }
-
+            if x as i32 >= x_position
+                && (x as i32) < x_position + 8
+                && y as i32 >= y_position
+                && (y as i32) <= y_position + height
+            {
                 let mut line_x = x as i32 - x_position;
                 let mut line_y = y as i32 - y_position;
+
                 if flip_x {
                     line_x = 7 - line_x;
                 }
                 if flip_y {
-                    let height = if self.lcdc.get_obj_size() { 7 } else { 15 };
                     line_y = height - line_y;
-                    if line_y < 0 {
-                        continue;
+                }
+                if is_large_obj {
+                    tile_index &= 0xFE;
+                    /*
+                    if flip_y {
+                        tile_index &= 0xFE;
+                    } else {
+                        tile_index |= 1;
                     }
+                    */
                 }
                 let tile_address =
                     TILE_DATA_BLOCK_0_ADDRESS + (tile_index as u16 * TILE_LEN as u16);
+
                 let line_address = tile_address + (line_y * 2) as u16;
                 let tile_line = self.vram.fetch16(line_address).unwrap();
 
                 let obj_color = self.get_line_pixel_color(tile_line, line_x as u8);
-
                 if obj_color != 0 {
                     return self.get_obj_palette_color(obj_color, obp_0);
                 }
@@ -303,8 +312,8 @@ impl<'a> Gpu<'a> {
             return (DmgColor::White, false);
         }
         let tile_index = self.get_bg_tile_index(x, y);
-        let pixel_x = (x + self.scx) % 8;
-        let pixel_y = (y + self.scy) % 8;
+        let pixel_x = ((x as u32 + self.scx as u32) % 8) as u8;
+        let pixel_y = ((y as u32 + self.scy as u32) % 8) as u8;
 
         let line_pixels = self.get_bg_tile_line(tile_index, pixel_y);
         let pixel_color = self.get_line_pixel_color(line_pixels, pixel_x);
@@ -349,8 +358,8 @@ impl<'a> Gpu<'a> {
     }
 
     fn get_bg_tile_index(&mut self, x: u8, y: u8) -> u8 {
-        let bg_x = x + self.scx;
-        let bg_y = y + self.scy;
+        let bg_x = (x as u32 + self.scx as u32) % 256;
+        let bg_y = (y as u32 + self.scy as u32) % 256;
 
         let tile_x = bg_x / 8;
         let tile_y = bg_y / 8;

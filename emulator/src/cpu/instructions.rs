@@ -29,6 +29,7 @@ pub enum Instruction {
     SLA,
     SWAP,
     RLCA,
+    ADDSPN8,
     LD(LoadType, LoadOperation),
     JP(JumpCondition, JumpTarget),
     JR(JumpCondition),
@@ -44,6 +45,7 @@ pub enum Instruction {
     PREFIX,
     NOP,
     HALT,
+    STOP,
     UNDEFINED,
 }
 
@@ -72,6 +74,7 @@ pub enum ArithmeticWordTarget {
     BC,
     DE,
     AF,
+    SP,
 }
 
 #[derive(Copy, Clone)]
@@ -123,6 +126,7 @@ pub enum LoadWordSource {
     N16,
     SP,
     SPN8,
+    HL,
 }
 
 #[derive(Copy, Clone)]
@@ -229,7 +233,7 @@ pub const OPCODES: [(Instruction, u8); 256] = [
     ),
     (Instruction::RRCA, 4),
     // 1X
-    (Instruction::UNDEFINED, 4),
+    (Instruction::STOP, 4),
     (
         Instruction::LD(
             LoadType::Word(LoadWordTarget::DE, LoadWordSource::N16),
@@ -297,7 +301,7 @@ pub const OPCODES: [(Instruction, u8); 256] = [
     ),
     (Instruction::RRA, 4),
     // 2X
-    (Instruction::JR(JumpCondition::NZ), 2),
+    (Instruction::JR(JumpCondition::NZ), 8),
     (
         Instruction::LD(
             LoadType::Word(LoadWordTarget::HL, LoadWordSource::N16),
@@ -332,7 +336,7 @@ pub const OPCODES: [(Instruction, u8); 256] = [
         8,
     ),
     (Instruction::DAA, 4),
-    (Instruction::JR(JumpCondition::Z), 2),
+    (Instruction::JR(JumpCondition::Z), 8),
     (
         Instruction::ADD(ArithmeticType::Word(ArithmeticWordTarget::HL)),
         8,
@@ -365,7 +369,7 @@ pub const OPCODES: [(Instruction, u8); 256] = [
     ),
     (Instruction::CPL, 4),
     // 3X
-    (Instruction::JR(JumpCondition::NC), 2),
+    (Instruction::JR(JumpCondition::NC), 8),
     (
         Instruction::LD(
             LoadType::Word(LoadWordTarget::SP, LoadWordSource::N16),
@@ -380,7 +384,10 @@ pub const OPCODES: [(Instruction, u8); 256] = [
         ),
         8,
     ),
-    (Instruction::UNDEFINED, 8),
+    (
+        Instruction::INC(ArithmeticType::Word(ArithmeticWordTarget::SP)),
+        8,
+    ),
     (
         Instruction::INC(ArithmeticType::Byte(ArithmeticByteTarget::MHL)),
         12,
@@ -397,8 +404,11 @@ pub const OPCODES: [(Instruction, u8); 256] = [
         12,
     ),
     (Instruction::SCF, 4),
-    (Instruction::JR(JumpCondition::C), 2),
-    (Instruction::UNDEFINED, 8),
+    (Instruction::JR(JumpCondition::C), 8),
+    (
+        Instruction::ADD(ArithmeticType::Word(ArithmeticWordTarget::SP)),
+        8,
+    ),
     (
         Instruction::LD(
             LoadType::Byte(LoadByteTarget::A, LoadByteSource::MHL),
@@ -406,7 +416,10 @@ pub const OPCODES: [(Instruction, u8); 256] = [
         ),
         8,
     ),
-    (Instruction::UNDEFINED, 8),
+    (
+        Instruction::DEC(ArithmeticType::Word(ArithmeticWordTarget::SP)),
+        8,
+    ),
     (
         Instruction::INC(ArithmeticType::Byte(ArithmeticByteTarget::A)),
         4,
@@ -534,7 +547,7 @@ pub const OPCODES: [(Instruction, u8); 256] = [
             LoadType::Byte(LoadByteTarget::C, LoadByteSource::A),
             LoadOperation::None,
         ),
-        0,
+        4,
     ),
     // 5X
     (
@@ -572,7 +585,13 @@ pub const OPCODES: [(Instruction, u8); 256] = [
         ),
         4,
     ),
-    (Instruction::UNDEFINED, 0),
+    (
+        Instruction::LD(
+            LoadType::Byte(LoadByteTarget::D, LoadByteSource::L),
+            LoadOperation::None,
+        ),
+        4,
+    ),
     (
         Instruction::LD(
             LoadType::Byte(LoadByteTarget::D, LoadByteSource::MHL),
@@ -691,7 +710,7 @@ pub const OPCODES: [(Instruction, u8); 256] = [
             LoadType::Byte(LoadByteTarget::H, LoadByteSource::MHL),
             LoadOperation::None,
         ),
-        0,
+        8,
     ),
     (
         Instruction::LD(
@@ -754,7 +773,7 @@ pub const OPCODES: [(Instruction, u8); 256] = [
             LoadType::Byte(LoadByteTarget::L, LoadByteSource::A),
             LoadOperation::None,
         ),
-        0,
+        4,
     ),
     // 7X
     (
@@ -856,7 +875,13 @@ pub const OPCODES: [(Instruction, u8); 256] = [
         ),
         8,
     ),
-    (Instruction::UNDEFINED, 0),
+    (
+        Instruction::LD(
+            LoadType::Byte(LoadByteTarget::A, LoadByteSource::A),
+            LoadOperation::None,
+        ),
+        4,
+    ),
     // 8X
     (
         Instruction::ADD(ArithmeticType::Byte(ArithmeticByteTarget::B)),
@@ -950,71 +975,71 @@ pub const OPCODES: [(Instruction, u8); 256] = [
     (Instruction::CP(ArithmeticByteTarget::MHL), 8),
     (Instruction::CP(ArithmeticByteTarget::A), 4),
     // CX
-    (Instruction::RET(JumpCondition::NZ), 0),
-    (Instruction::POP(ArithmeticWordTarget::BC), 0),
-    (Instruction::JP(JumpCondition::NZ, JumpTarget::N16), 0),
-    (Instruction::JP(JumpCondition::NONE, JumpTarget::N16), 0),
-    (Instruction::CALL(JumpCondition::NZ), 0),
-    (Instruction::PUSH(ArithmeticWordTarget::BC), 0),
+    (Instruction::RET(JumpCondition::NZ), 8),
+    (Instruction::POP(ArithmeticWordTarget::BC), 12),
+    (Instruction::JP(JumpCondition::NZ, JumpTarget::N16), 12),
+    (Instruction::JP(JumpCondition::NONE, JumpTarget::N16), 16),
+    (Instruction::CALL(JumpCondition::NZ), 12),
+    (Instruction::PUSH(ArithmeticWordTarget::BC), 16),
     (
         Instruction::ADD(ArithmeticType::Byte(ArithmeticByteTarget::N8)),
         8,
     ),
-    (Instruction::UNDEFINED, 0),
-    (Instruction::RET(JumpCondition::Z), 0),
-    (Instruction::RET(JumpCondition::NONE), 0),
-    (Instruction::JP(JumpCondition::Z, JumpTarget::N16), 0),
+    (Instruction::RST(0x0), 16),
+    (Instruction::RET(JumpCondition::Z), 8),
+    (Instruction::RET(JumpCondition::NONE), 16),
+    (Instruction::JP(JumpCondition::Z, JumpTarget::N16), 12),
     (Instruction::PREFIX, 0),
-    (Instruction::CALL(JumpCondition::Z), 0),
-    (Instruction::CALL(JumpCondition::NONE), 0),
-    (Instruction::ADC(ArithmeticByteTarget::N8), 0),
-    (Instruction::UNDEFINED, 0),
+    (Instruction::CALL(JumpCondition::Z), 12),
+    (Instruction::CALL(JumpCondition::NONE), 24),
+    (Instruction::ADC(ArithmeticByteTarget::N8), 8),
+    (Instruction::RST(0x8), 16),
     // DX
-    (Instruction::RET(JumpCondition::NC), 0),
-    (Instruction::POP(ArithmeticWordTarget::DE), 0),
-    (Instruction::JP(JumpCondition::NC, JumpTarget::N16), 0),
+    (Instruction::RET(JumpCondition::NC), 8),
+    (Instruction::POP(ArithmeticWordTarget::DE), 12),
+    (Instruction::JP(JumpCondition::NC, JumpTarget::N16), 12),
     (Instruction::UNDEFINED, 0),
-    (Instruction::CALL(JumpCondition::NC), 0),
+    (Instruction::CALL(JumpCondition::NC), 12),
     (Instruction::PUSH(ArithmeticWordTarget::DE), 16),
     (Instruction::SUB(ArithmeticByteTarget::N8), 8),
-    (Instruction::UNDEFINED, 0),
-    (Instruction::RET(JumpCondition::C), 4),
+    (Instruction::RST(0x10), 16),
+    (Instruction::RET(JumpCondition::C), 8),
     (Instruction::RETI, 16),
-    (Instruction::JP(JumpCondition::C, JumpTarget::N16), 4),
+    (Instruction::JP(JumpCondition::C, JumpTarget::N16), 12),
     (Instruction::UNDEFINED, 0),
-    (Instruction::CALL(JumpCondition::C), 0),
+    (Instruction::CALL(JumpCondition::C), 12),
     (Instruction::UNDEFINED, 0),
-    (Instruction::SBC(ArithmeticByteTarget::A), 8),
-    (Instruction::UNDEFINED, 0),
+    (Instruction::SBC(ArithmeticByteTarget::N8), 8),
+    (Instruction::RST(0x18), 16),
     // EX
     (
         Instruction::LD(
             LoadType::Byte(LoadByteTarget::DN8, LoadByteSource::A),
             LoadOperation::None,
         ),
-        0,
+        12,
     ),
-    (Instruction::POP(ArithmeticWordTarget::HL), 0),
+    (Instruction::POP(ArithmeticWordTarget::HL), 12),
     (
         Instruction::LD(
             LoadType::Byte(LoadByteTarget::DC, LoadByteSource::A),
             LoadOperation::None,
         ),
-        0,
+        8,
     ),
     (Instruction::UNDEFINED, 0),
     (Instruction::UNDEFINED, 0),
-    (Instruction::PUSH(ArithmeticWordTarget::HL), 0),
-    (Instruction::AND(ArithmeticByteTarget::N8), 0),
-    (Instruction::UNDEFINED, 0),
-    (Instruction::UNDEFINED, 0),
-    (Instruction::JP(JumpCondition::NONE, JumpTarget::HL), 0),
+    (Instruction::PUSH(ArithmeticWordTarget::HL), 16),
+    (Instruction::AND(ArithmeticByteTarget::N8), 8),
+    (Instruction::RST(0x20), 16),
+    (Instruction::ADDSPN8, 16),
+    (Instruction::JP(JumpCondition::NONE, JumpTarget::HL), 4),
     (
         Instruction::LD(
             LoadType::Byte(LoadByteTarget::MN16, LoadByteSource::A),
             LoadOperation::None,
         ),
-        0,
+        16,
     ),
     (Instruction::UNDEFINED, 0),
     (Instruction::UNDEFINED, 0),
@@ -1027,34 +1052,46 @@ pub const OPCODES: [(Instruction, u8); 256] = [
             LoadType::Byte(LoadByteTarget::A, LoadByteSource::DN8),
             LoadOperation::None,
         ),
-        0,
+        12,
     ),
-    (Instruction::POP(ArithmeticWordTarget::AF), 0),
-    (Instruction::UNDEFINED, 0),
+    (Instruction::POP(ArithmeticWordTarget::AF), 12),
+    (
+        Instruction::LD(
+            LoadType::Byte(LoadByteTarget::A, LoadByteSource::DC),
+            LoadOperation::None,
+        ),
+        8,
+    ),
     (Instruction::DI, 4),
     (Instruction::UNDEFINED, 0),
     (Instruction::PUSH(ArithmeticWordTarget::AF), 16),
     (Instruction::OR(ArithmeticByteTarget::N8), 8),
-    (Instruction::UNDEFINED, 0),
+    (Instruction::RST(0x30), 16),
     (
         Instruction::LD(
             LoadType::Word(LoadWordTarget::HL, LoadWordSource::SPN8),
             LoadOperation::None,
         ),
-        0,
+        12,
     ),
-    (Instruction::UNDEFINED, 0),
+    (
+        Instruction::LD(
+            LoadType::Word(LoadWordTarget::SP, LoadWordSource::HL),
+            LoadOperation::None,
+        ),
+        8,
+    ),
     (
         Instruction::LD(
             LoadType::Byte(LoadByteTarget::A, LoadByteSource::MN16),
             LoadOperation::None,
         ),
-        0,
+        16,
     ),
-    (Instruction::EI, 0),
+    (Instruction::EI, 4),
     (Instruction::UNDEFINED, 0),
     (Instruction::UNDEFINED, 0),
-    (Instruction::CP(ArithmeticByteTarget::N8), 0),
+    (Instruction::CP(ArithmeticByteTarget::N8), 8),
     (Instruction::RST(0x38), 16),
 ];
 

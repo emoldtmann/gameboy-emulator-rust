@@ -38,7 +38,7 @@
                     "kind": "bin"
                 }
             },
-            "args": ["kirby.gb"],
+            "args": ["/home/erik/Code/gb-test-roms/instr_timing/instr_timing.gb"],
             "cwd": "${workspaceFolder}"
         },
         {

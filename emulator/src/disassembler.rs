@@ -238,6 +238,7 @@ pub fn disassemble_instruction(i: Instruction, bus: &mut Bus, pc: u16) -> String
 
                     format!("SP + {:#X}", value)
                 }
+                LoadWordSource::HL => String::from("HL"),
             };
 
             let target_string = match target {
@@ -258,6 +259,7 @@ pub fn disassemble_instruction(i: Instruction, bus: &mut Bus, pc: u16) -> String
 
             format!("LD {}, {}", target_string, source_string)
         }
+        Instruction::ADDSPN8 => String::from("ADD SP, n8"),
         _ => String::from(""),
     };
 }
@@ -326,6 +328,7 @@ fn get_arithmetic_word_target_string(target: ArithmeticWordTarget) -> &'static s
         ArithmeticWordTarget::HL => "HL",
         ArithmeticWordTarget::AF => "AF",
         ArithmeticWordTarget::DE => "DE",
+        ArithmeticWordTarget::SP => "SP",
     }
 }
 

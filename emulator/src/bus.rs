@@ -2,9 +2,9 @@
 use std::io;
 
 use crate::{
+    apu::Spu,
     boot::BootRom,
     buttons::Buttons,
-    cartridge::{Cartridge, MBC1Cartridge},
     constants::{
         INTERRUPT_ENABLE_ADDRESS, INTERRUPT_REQUEST_ADDRESS, OAM_END_ADDRESS, OAM_START_ADDRESS,
         VRAM_END_ADDRESS, VRAM_START_ADDRESS,
@@ -13,7 +13,6 @@ use crate::{
     interrupts::Interrupts,
     ram::Ram,
     register::Register8,
-    spu::Spu,
     timer::Timer,
 };
 
@@ -27,8 +26,9 @@ pub trait FetchWrite {
 pub struct Bus<'a> {
     boot_rom: Option<BootRom>,
     boot_rom_enabled: Register8,
-    cartridge: MBC1Cartridge,
+    cartridge: Box<dyn FetchWrite>,
     wram: Ram,
+    echo_wram: Ram,
     hram: Ram,
     pub interrupts: Interrupts,
     pub gpu: Gpu<'a>,
@@ -75,9 +75,10 @@ const BUTTONS_REGISTER_ADDRESS: u16 = 0xFF00;
 const BOOTROM_DISABLE_REGISTER_ADDRESS: u16 = 0xFF50;
 
 impl<'a> Bus<'a> {
-    pub fn new(cartridge: MBC1Cartridge, gpu: Gpu<'a>, bootrom_path: Option<String>) -> Self {
+    pub fn new(cartridge: Box<dyn FetchWrite>, gpu: Gpu<'a>, bootrom_path: Option<String>) -> Self {
         let wram = Ram::new(0x2000, WRAM_START_ADDRESS);
         let hram = Ram::new(0x7F, HRAM_START_ADDRESS);
+        let echo_wram = Ram::new(0xE00, ECHO_WRAM_START_ADDRESS);
         let serial_transfer = 0u8;
         let serial_control = 0u8;
         let spu = Spu::new();
@@ -91,6 +92,7 @@ impl<'a> Bus<'a> {
             boot_rom,
             cartridge,
             wram,
+            echo_wram,
             hram,
             interrupts: Interrupts::new(),
             gpu,
@@ -114,14 +116,14 @@ impl<'a> Bus<'a> {
                 if self.get_boot_rom_enabled() && self.boot_rom.is_some() {
                     Ok(self.boot_rom.as_mut().unwrap())
                 } else {
-                    Ok(&mut self.cartridge)
+                    Ok(self.cartridge.as_mut())
                 }
             }
-            ROM_START_ADDRESS..=ROM_END_ADDRESS => Ok(&mut self.cartridge),
-            ERAM_START_ADDRESS..=ERAM_END_ADDRESS => Ok(&mut self.cartridge),
-            WRAM_START_ADDRESS..=WRAM_END_ADDRESS => Ok(&mut self.wram),
-            ECHO_WRAM_START_ADDRESS..=ECHO_WRAM_END_ADDRESS => Ok(&mut self.wram),
+            ROM_START_ADDRESS..=ROM_END_ADDRESS => Ok(self.cartridge.as_mut()),
             VRAM_START_ADDRESS..=VRAM_END_ADDRESS => Ok(&mut self.gpu),
+            ERAM_START_ADDRESS..=ERAM_END_ADDRESS => Ok(self.cartridge.as_mut()),
+            WRAM_START_ADDRESS..=WRAM_END_ADDRESS => Ok(&mut self.wram),
+            ECHO_WRAM_START_ADDRESS..=ECHO_WRAM_END_ADDRESS => Ok(&mut self.echo_wram),
             OAM_START_ADDRESS..=OAM_END_ADDRESS => Ok(&mut self.gpu),
             HRAM_START_ADDRESS..=HRAM_END_ADDRESS => Ok(&mut self.hram),
             INTERRUPT_REQUEST_ADDRESS => Ok(&mut self.interrupts),
@@ -133,7 +135,10 @@ impl<'a> Bus<'a> {
             GPU_REGISTER_START_ADDRESS..=GPU_REGISTER_END_ADDRESS => Ok(&mut self.gpu),
             SPU_REGISTER_START_ADDRESS..=SPU_REGISTER_END_ADDRESS => Ok(&mut self.spu),
             TIMER_START_ADDRESS..=TIMER_END_ADDRESS => Ok(&mut self.timer),
-            _ => Ok(&mut self.null),
+            _ => {
+                self.null = 0xFF;
+                Ok(&mut self.null)
+            }
         }
     }
 

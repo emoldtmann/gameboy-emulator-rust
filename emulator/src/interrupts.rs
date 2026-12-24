@@ -30,8 +30,12 @@ impl Interrupts {
         }
     }
 
+    pub fn interrupt_requested(&self) -> bool {
+        self.enable_register & self.request_register & 0x1F != 0
+    }
+
     pub fn interrupt_pending(&self) -> bool {
-        self.master && (self.enable_register & self.request_register != 0)
+        self.master && self.interrupt_requested()
     }
 
     pub fn ack_and_get_pending_address(&mut self) -> Option<u16> {

@@ -17,6 +17,10 @@ impl Ram {
 
     pub fn fetch8_big(&mut self, address: u32) -> Result<u8, std::io::Error> {
         let address = address - self.address_offset as u32;
+        if (self.buffer.len() as u32) <= address {
+            panic!("Address out of bounds: 0x{:X}", address);
+        }
+
         Ok((*self.buffer)[(address) as usize])
     }
 

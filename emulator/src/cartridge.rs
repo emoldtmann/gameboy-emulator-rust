@@ -91,11 +91,20 @@ impl CartridgeVariant {
     }
 }
 
-pub struct Cartridge {
-    pub header: CartridgeHeader,
-    rom: Ram,
-    eram: Ram,
-    enable_ram: bool,
+pub trait Cartridge: FetchWrite {}
+
+pub fn new_cartridge(path: &str) -> Box<dyn FetchWrite> {
+    let mut file = File::open(path).unwrap();
+    let file_size = file.metadata().unwrap().len() as usize;
+    let mut rom = Ram::new(file_size, 0);
+    file.read_exact(&mut rom.buffer).unwrap();
+    let header = CartridgeHeader::new(&mut file);
+
+    return match header.version {
+        CartridgeVariant::ROM(_) => Box::new(RomCartridge::new(header, &mut file)),
+        CartridgeVariant::MBC1(_) => Box::new(MBC1Cartridge::new(header, &mut file)),
+        _ => panic!("Unsupported cartridge variant: "),
+    };
 }
 
 pub struct CartridgeHeader {
@@ -107,6 +116,7 @@ pub struct CartridgeHeader {
     old_licensee_code: u8,
     mask_rom_number: u8,
     checksum: u8,
+    rom_bank_count: u8,
 }
 
 impl CartridgeHeader {
@@ -118,10 +128,10 @@ impl CartridgeHeader {
 
         println!("{:#x}", buffer[0x13]);
 
-        let title = std::str::from_utf8(&buffer[0x0..=0xF]).unwrap();
+        //let title = std::str::from_utf8(&buffer[0x0..=0xF]).unwrap();
 
         CartridgeHeader {
-            title: String::from_str(title).unwrap(),
+            title: String::from_str("lel").unwrap(),
             version: CartridgeVariant::new(buffer[0x13]),
             rom_size: buffer[0x14],
             ram_size: buffer[0x15],
@@ -129,26 +139,49 @@ impl CartridgeHeader {
             old_licensee_code: buffer[0x17],
             mask_rom_number: buffer[0x18],
             checksum: buffer[0x19],
+            rom_bank_count: CartridgeHeader::get_rom_bank_count(buffer[0x14]),
+        }
+    }
+
+    fn get_rom_bank_count(size: u8) -> u8 {
+        match size {
+            0x0 => 2,
+            0x1 => 4,
+            0x2 => 8,
+            0x3 => 16,
+            0x4 => 32,
+            0x5 => 64,
+            0x6 => 128,
+            0x52 => 72,
+            0x53 => 80,
+            0x54 => 96,
+            _ => 0,
         }
     }
 }
 
-impl Cartridge {
-    pub fn new(path: &str) -> Self {
+pub struct RomCartridge {
+    pub header: CartridgeHeader,
+    rom: Ram,
+    eram: Ram,
+    enable_ram: bool,
+}
+
+impl RomCartridge {
+    pub fn new(header: CartridgeHeader, file: &mut File) -> Self {
         let mut rom = Ram::new(0x8000, 0);
-        let mut file = File::open(path).unwrap();
         file.read_exact(&mut rom.buffer).unwrap();
 
-        Cartridge {
+        RomCartridge {
             rom,
             eram: Ram::new(0x2000, ERAM_ADDRESS_OFFSET),
             enable_ram: false,
-            header: CartridgeHeader::new(&mut file),
+            header,
         }
     }
 }
 
-impl FetchWrite for Cartridge {
+impl FetchWrite for RomCartridge {
     fn fetch8(&mut self, address: u16) -> io::Result<u8> {
         if address < ERAM_ADDRESS_OFFSET {
             self.rom.fetch8(address)
@@ -198,6 +231,8 @@ impl FetchWrite for Cartridge {
     }
 }
 
+impl Cartridge for RomCartridge {}
+
 pub struct MBC1Cartridge {
     pub header: CartridgeHeader,
     rom: Ram,
@@ -206,11 +241,11 @@ pub struct MBC1Cartridge {
     rom_bank_number: u8,
     ram_bank_number: u8,
     rom_banking_mode: bool,
+    rom_bank_offset: u32,
 }
 
 impl MBC1Cartridge {
-    pub fn new(path: &str) -> Self {
-        let mut file = File::open(path).unwrap();
+    pub fn new(header: CartridgeHeader, file: &mut File) -> Self {
         let file_size = file.metadata().unwrap().len() as usize;
         let mut rom = Ram::new(file_size, 0);
         file.read_exact(&mut rom.buffer).unwrap();
@@ -219,11 +254,29 @@ impl MBC1Cartridge {
             rom,
             eram: Ram::new(0x2000, ERAM_ADDRESS_OFFSET),
             enable_ram: false,
-            header: CartridgeHeader::new(&mut file),
+            header,
             rom_bank_number: 1,
             ram_bank_number: 1,
             rom_banking_mode: true,
+            rom_bank_offset: 0 as u32,
         }
+    }
+
+    fn set_rom_bank_nr(&mut self, number: u8) {
+        self.rom_bank_number = number;
+
+        let bank = if number & 0x1f != 0 {
+            number
+        } else {
+            number | 1
+        };
+
+        let bank = bank & (self.header.rom_bank_count - 1);
+        let bank = (bank as i32) - 1;
+
+        let rom_offset = ROM_BANK_SIZE as i32 * bank;
+
+        self.rom_bank_offset = rom_offset as u32;
     }
 }
 
@@ -232,9 +285,7 @@ impl FetchWrite for MBC1Cartridge {
         if address < 0x4000 {
             self.rom.fetch8(address)
         } else if address < ERAM_ADDRESS_OFFSET {
-            self.rom.fetch8_big(
-                address as u32 + (ROM_BANK_SIZE as u32 * (self.rom_bank_number as u32 - 1)),
-            )
+            self.rom.fetch8_big(address as u32 + self.rom_bank_offset)
         } else {
             self.eram.fetch8_big(
                 address as u32 + (RAM_BANK_SIZE as u32 * (self.ram_bank_number as u32 - 1)),
@@ -246,9 +297,7 @@ impl FetchWrite for MBC1Cartridge {
         if address < 0x4000 {
             self.rom.fetch16(address)
         } else if address < ERAM_ADDRESS_OFFSET {
-            self.rom.fetch16_big(
-                address as u32 + (ROM_BANK_SIZE as u32 * (self.rom_bank_number as u32 - 1)),
-            )
+            self.rom.fetch16_big(address as u32 + self.rom_bank_offset)
         } else {
             self.eram.fetch16_big(
                 address as u32 + (RAM_BANK_SIZE as u32 * (self.ram_bank_number as u32 - 1)),
@@ -259,32 +308,32 @@ impl FetchWrite for MBC1Cartridge {
     fn write8(&mut self, address: u16, value: u8) -> std::io::Result<()> {
         match address {
             a if a < 0x2000 => {
-                if value == ENABLE_RAM_VALUE {
+                if value & ENABLE_RAM_VALUE == ENABLE_RAM_VALUE {
                     self.enable_ram = true;
                 } else {
                     self.enable_ram = false;
                 }
             }
             a if a >= 0x2000 && a < 0x4000 => {
-                if value == 0 {
-                    self.rom_bank_number = 1;
-                } else {
-                    self.rom_bank_number = value & 0x1F;
+                let mut bank_nr = value & 0x1F;
+
+                let bank_count = (self.header.rom_size as u16 / ROM_BANK_SIZE) as u8;
+                if bank_nr > bank_count {
+                    bank_nr -= bank_count;
                 }
+                let current = self.rom_bank_number & !0x1F;
+                self.set_rom_bank_nr(current | bank_nr);
             }
             a if a >= 0x4000 && a < 0x6000 => {
                 if self.rom_banking_mode {
-                    self.rom_bank_number |= (value & 0x3) << 5;
+                    let current = self.rom_bank_number & !0x60;
+                    self.set_rom_bank_nr(current | ((value << 5) & 0x60));
                 } else {
                     self.ram_bank_number = value & 0x3;
                 }
             }
             a if a >= 0x6000 && a < 0x8000 => {
-                if value & 1 == 0 {
-                    self.rom_banking_mode = true;
-                } else {
-                    self.rom_banking_mode = false;
-                }
+                self.rom_banking_mode = value & 1 == 0;
             }
             _ => {
                 if self.enable_ram {
@@ -309,3 +358,5 @@ impl FetchWrite for MBC1Cartridge {
         Ok(())
     }
 }
+
+impl Cartridge for MBC1Cartridge {}

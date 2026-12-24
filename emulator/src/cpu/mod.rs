@@ -30,6 +30,8 @@ pub struct Cpu {
     program_counter: u16,
     stack_pointer: u16,
     halted: bool,
+    /// Cycles on top of the opcode table: taken branches and CB instructions
+    extra_cycles: u8,
     disassembler: Disassembler,
 }
 
@@ -53,6 +55,7 @@ impl Cpu {
                 program_counter: 0x100,
                 stack_pointer: 0xFFFE,
                 halted: false,
+                extra_cycles: 0,
                 disassembler: Disassembler::new(disassemble),
             }
         } else {
@@ -68,13 +71,16 @@ impl Cpu {
                 program_counter: 0,
                 stack_pointer: 0,
                 halted: false,
+                extra_cycles: 0,
                 disassembler: Disassembler::new(disassemble),
             }
         }
     }
     pub fn next(&mut self, bus: &mut Bus) -> std::io::Result<u8> {
-        if bus.interrupts.interrupt_pending() {
+        if bus.interrupts.interrupt_requested() {
             self.halted = false;
+        }
+        if bus.interrupts.interrupt_pending() {
             self.handle_interrupt(bus);
         }
         if self.halted {
@@ -91,6 +97,7 @@ impl Cpu {
             }
             Ok(()) => {}
         };
+        let cycles = cycles + std::mem::take(&mut self.extra_cycles);
         bus.next(cycles);
 
         Ok(cycles)
@@ -128,6 +135,10 @@ impl Cpu {
             Instruction::CP(target) => self.cp(bus, target),
             Instruction::ADD(arithmetic_type) => self.add(bus, arithmetic_type),
             Instruction::ADC(target) => self.adc(bus, target),
+            Instruction::ADDSPN8 => {
+                let value = self.sp_plus_n8(bus);
+                self.set_stack_pointer(value);
+            }
             Instruction::SUB(target) => self.sub(bus, target),
             Instruction::SBC(target) => self.sbc(bus, target),
             Instruction::RLA => self.rla(),
@@ -142,6 +153,7 @@ impl Cpu {
             Instruction::RRCA => self.rrca(),
             Instruction::SCF => self.scf(),
             Instruction::HALT => self.halt(),
+            Instruction::STOP => self.stop(),
             Instruction::PREFIX => self.prefix(bus),
             _ => return Err(io::Error::new(ErrorKind::Unsupported, "error")),
         }
@@ -337,6 +349,10 @@ impl Cpu {
         self.write_arithmetic_word_target(target, value);
     }
 
+    fn stop(&mut self) {
+        self.halted = true;
+    }
+
     fn halt(&mut self) {
         self.halted = true;
     }
@@ -346,6 +362,9 @@ impl Cpu {
 
         if !self.jump_condition_met(condition) {
             return;
+        }
+        if !matches!(condition, JumpCondition::NONE) {
+            self.extra_cycles = 12;
         }
 
         self.push16(bus, self.program_counter);
@@ -372,8 +391,11 @@ impl Cpu {
     fn daa(&mut self) {
         let mut adjust = 0;
 
-        if self.halfcarry() || self.carry() {
+        if self.halfcarry() {
             adjust |= 0x06;
+        }
+        if self.carry() {
+            adjust |= 0x60;
         }
 
         let result = if self.subtract() {
@@ -400,6 +422,9 @@ impl Cpu {
     fn ret(&mut self, bus: &mut Bus, condition: JumpCondition) {
         if !self.jump_condition_met(condition) {
             return;
+        }
+        if !matches!(condition, JumpCondition::NONE) {
+            self.extra_cycles = 12;
         }
 
         let address = self.pop16(bus);
@@ -490,6 +515,8 @@ impl Cpu {
 
         self.set_subtract(false);
         self.set_halfcarry(false);
+
+        self.write_arithmetic_byte_target(bus, target, result);
     }
 
     fn bit(&mut self, bus: &mut Bus, target: ArithmeticByteTarget, n: u8) {
@@ -497,15 +524,20 @@ impl Cpu {
 
         let r = value & (1 << (n as u32)) == 0;
         self.set_subtract(false);
-        self.set_halfcarry(false);
+        self.set_halfcarry(true);
         self.set_zero(r);
     }
 
     fn prefix(&mut self, bus: &mut Bus) {
         let opcode = self.next_byte(bus).unwrap();
 
-        // TODO: add cycles
         let ((instruction, _), target) = parse_prefix_instruction(opcode);
+
+        self.extra_cycles = match (target, instruction) {
+            (ArithmeticByteTarget::MHL, Instruction::BIT(_)) => 12,
+            (ArithmeticByteTarget::MHL, _) => 16,
+            _ => 8,
+        };
 
         match instruction {
             Instruction::SWAP => self.swap(bus, target),
@@ -518,8 +550,23 @@ impl Cpu {
             Instruction::SRL => self.srl(bus, target),
             Instruction::SRA => self.sra(bus, target),
             Instruction::RLC => self.rlc(bus, target),
+            Instruction::RRC => self.rrc(bus, target),
             _ => panic!("Prefix Instruction unsupported: {:#X}", opcode),
         }
+    }
+
+    fn rrc(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
+        let value = self.read_arithmetic_byte_target(bus, target);
+        self.set_carry(value & 1 != 0);
+
+        let result: u8 = (value >> 1) | (value << 7);
+
+        self.set_zero(result == 0);
+
+        self.set_subtract(false);
+        self.set_halfcarry(false);
+
+        self.write_arithmetic_byte_target(bus, target, result);
     }
 
     fn rlc(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
@@ -532,6 +579,8 @@ impl Cpu {
 
         self.set_subtract(false);
         self.set_halfcarry(false);
+
+        self.write_arithmetic_byte_target(bus, target, result);
     }
 
     fn ccf(&mut self) {
@@ -651,10 +700,9 @@ impl Cpu {
                 let (new_value, did_overflow) = self.hl().overflowing_add(value);
                 self.set_hl(new_value);
 
-                self.set_zero(false);
                 self.set_subtract(false);
                 self.set_carry(did_overflow);
-                self.set_halfcarry((hl & 0x07FF) + (value & 0x07FF) > 0x07FF)
+                self.set_halfcarry((hl & 0x0FFF) + (value & 0x0FFF) > 0x0FFF)
             }
         }
     }
@@ -673,18 +721,21 @@ impl Cpu {
         self.set_halfcarry((x ^ y ^ r) & 0x10 != 0);
         self.set_carry(r & 0x100 != 0);
         self.set_subtract(true);
+
+        self.set_a(rb);
     }
 
     fn sub(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
         let value = self.read_arithmetic_byte_target(bus, target);
 
         let (new_value, did_overflow) = self.a.overflowing_sub(value);
-        self.set_a(new_value);
 
         self.set_zero(new_value == 0);
         self.set_subtract(true);
         self.set_carry(did_overflow);
         self.set_halfcarry((self.a & 0xF) < (value & 0xF));
+
+        self.set_a(new_value);
     }
 
     fn cp(&mut self, bus: &mut Bus, target: ArithmeticByteTarget) {
@@ -767,6 +818,18 @@ impl Cpu {
         self.set_halfcarry(true);
     }
 
+    fn sp_plus_n8(&mut self, bus: &mut Bus) -> u16 {
+        let n8 = self.next_byte(bus).unwrap();
+        let sp = self.stack_pointer;
+
+        self.set_zero(false);
+        self.set_subtract(false);
+        self.set_halfcarry((sp & 0x0F) + (n8 as u16 & 0x0F) > 0x0F);
+        self.set_carry((sp & 0xFF) + (n8 as u16) > 0xFF);
+
+        sp.wrapping_add(n8 as i8 as u16)
+    }
+
     fn ld(&mut self, bus: &mut Bus, load_type: LoadType, load_operation: LoadOperation) {
         match load_type {
             LoadType::Byte(target, source) => {
@@ -832,11 +895,8 @@ impl Cpu {
                 let source_value = match source {
                     LoadWordSource::N16 => self.next_word(bus).unwrap(),
                     LoadWordSource::SP => self.stack_pointer,
-                    LoadWordSource::SPN8 => {
-                        let value = self.next_byte(bus).unwrap();
-
-                        self.stack_pointer + value as u16
-                    }
+                    LoadWordSource::SPN8 => self.sp_plus_n8(bus),
+                    LoadWordSource::HL => self.hl(),
                 };
                 match target {
                     LoadWordTarget::HL => self.set_hl(source_value),
@@ -867,6 +927,9 @@ impl Cpu {
         if !self.jump_condition_met(condition) {
             return;
         }
+        if !matches!(condition, JumpCondition::NONE) {
+            self.extra_cycles = 4;
+        }
 
         self.program_counter = address;
     }
@@ -876,6 +939,9 @@ impl Cpu {
 
         if !self.jump_condition_met(condition) {
             return;
+        }
+        if !matches!(condition, JumpCondition::NONE) {
+            self.extra_cycles = 4;
         }
 
         let mut pc = self.program_counter as i16;
@@ -935,6 +1001,7 @@ impl Cpu {
             ArithmeticWordTarget::HL => self.hl(),
             ArithmeticWordTarget::AF => self.af(),
             ArithmeticWordTarget::DE => self.de(),
+            ArithmeticWordTarget::SP => self.stack_pointer,
         };
     }
 
@@ -944,6 +1011,7 @@ impl Cpu {
             ArithmeticWordTarget::BC => self.set_bc(value),
             ArithmeticWordTarget::HL => self.set_hl(value),
             ArithmeticWordTarget::DE => self.set_de(value),
+            ArithmeticWordTarget::SP => self.set_stack_pointer(value),
         }
     }
 
