@@ -1,4 +1,4 @@
-mod apu;
+pub mod apu;
 mod boot;
 pub mod bus;
 pub mod buttons;

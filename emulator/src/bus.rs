@@ -33,7 +33,7 @@ pub struct Bus<'a> {
     pub gpu: Gpu<'a>,
     serial_transfer: Register8,
     serial_control: Register8,
-    apu: Apu,
+    apu: Apu<'a>,
     null: u8,
     timer: Timer,
     pub buttons: Buttons,
@@ -60,8 +60,8 @@ const TIMER_END_ADDRESS: u16 = 0xFF07;
 const GPU_REGISTER_START_ADDRESS: u16 = 0xFF40;
 const GPU_REGISTER_END_ADDRESS: u16 = 0xFF4B;
 
-const APU_REGISTER_START_ADDRESS: u16 = 0xFF24;
-const APU_REGISTER_END_ADDRESS: u16 = 0xFF26;
+const APU_REGISTER_START_ADDRESS: u16 = 0xFF10;
+const APU_REGISTER_END_ADDRESS: u16 = 0xFF3F;
 
 const SERIAL_TRANSFER_REGISTER_ADDRESS: u16 = 0xFF01;
 const SERIAL_CONTROL_REGISTER_ADDRESS: u16 = 0xFF02;
@@ -74,12 +74,16 @@ const BUTTONS_REGISTER_ADDRESS: u16 = 0xFF00;
 const BOOTROM_DISABLE_REGISTER_ADDRESS: u16 = 0xFF50;
 
 impl<'a> Bus<'a> {
-    pub fn new(cartridge: Box<dyn FetchWrite>, gpu: Gpu<'a>, bootrom_path: Option<String>) -> Self {
+    pub fn new(
+        cartridge: Box<dyn FetchWrite>,
+        gpu: Gpu<'a>,
+        apu: Apu<'a>,
+        bootrom_path: Option<String>,
+    ) -> Self {
         let wram = Ram::new(0x2000, WRAM_START_ADDRESS);
         let hram = Ram::new(0x7F, HRAM_START_ADDRESS);
         let serial_transfer = 0u8;
         let serial_control = 0u8;
-        let apu = Apu::new();
         let boot_rom = match bootrom_path {
             Some(path) => Some(BootRom::new(path)),
             None => None,
@@ -104,6 +108,7 @@ impl<'a> Bus<'a> {
 
     pub fn next(&mut self, clock_cycles: u8) {
         self.gpu.next(clock_cycles, &mut self.interrupts);
+        self.apu.next(clock_cycles);
         self.timer.next(clock_cycles, &mut self.interrupts);
     }
 

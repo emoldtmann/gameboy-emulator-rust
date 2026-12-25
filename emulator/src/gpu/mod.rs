@@ -121,6 +121,13 @@ impl<'a> Gpu<'a> {
     }
 
     pub fn next(&mut self, cycles: u8, interrupts: &mut Interrupts) {
+        if !self.lcdc.get_lcd_enable() {
+            self.modeclock = 0;
+            self.ly = 0;
+            self.stat.set_mode(Mode::HBlank);
+            return;
+        }
+
         self.modeclock += cycles as u32;
 
         match self.stat.get_mode() {

@@ -1,12 +1,14 @@
 use clap::Parser;
+use emulator::apu::Apu;
 use emulator::bus::Bus;
 use emulator::cartridge::new_cartridge;
-use emulator::constants::{BATCH_DURATION_MS, GRANULARITY};
+use emulator::constants::GRANULARITY;
 use emulator::cpu::Cpu;
 use emulator::gpu::Gpu;
 use frontend::{Frontend, FrontendStatus};
 use std::path::Path;
-use std::{sync::mpsc::channel, time::Duration};
+
+use crate::frontend::audio::Sdl2Audio;
 
 mod frontend;
 
@@ -32,25 +34,15 @@ fn main() {
     let frontend = Frontend::new();
     let sdl_context = frontend.get_sdl_context();
     let mut display = frontend.new_display(sdl_context);
+    let mut audio = Sdl2Audio::new(sdl_context);
 
     let skip_boot = cli.boot_rom.is_none();
     let mut cpu = Cpu::new(skip_boot, cli.disassemble);
     let rom_path = Path::new(cli.file.as_str());
     let cartridge = new_cartridge(rom_path);
     let gpu = Gpu::new(&mut display);
-    let mut bus = Bus::new(cartridge, gpu, cli.boot_rom);
-
-    let (tick_tx, tick_rx) = channel();
-
-    ::std::thread::spawn(move || {
-        loop {
-            std::thread::sleep(Duration::from_millis(BATCH_DURATION_MS));
-            if let Err(_) = tick_tx.send(()) {
-                // End thread
-                return;
-            }
-        }
-    });
+    let apu = Apu::new(&mut audio);
+    let mut bus = Bus::new(cartridge, gpu, apu, cli.boot_rom);
 
     let mut cycles = 0;
 
@@ -61,10 +53,6 @@ fn main() {
         }
 
         cycles -= GRANULARITY;
-
-        if let Err(e) = tick_rx.recv() {
-            panic!("Timer died: {:?}", e);
-        }
 
         match frontend.update(&mut bus) {
             FrontendStatus::Quit => break 'running,

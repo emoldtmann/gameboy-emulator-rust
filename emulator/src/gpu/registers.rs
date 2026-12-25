@@ -18,7 +18,7 @@ pub struct LCDC {
 
 impl LCDC {
     pub fn new() -> Self {
-        LCDC { value: 0 }
+        LCDC { value: 0x91 }
     }
 
     pub fn get_priority(&self) -> bool {

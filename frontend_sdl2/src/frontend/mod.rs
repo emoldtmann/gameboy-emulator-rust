@@ -9,6 +9,7 @@ use sdl2::{
 
 use self::{controller::Controller, display::Sdl2Display};
 
+pub mod audio;
 pub mod controller;
 pub mod display;
 
