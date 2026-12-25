@@ -26,7 +26,7 @@ impl Controller {
                     Keycode::Y => buttons.set_b(true),
                     _ => {}
                 };
-                bus.interrupts.joypad_request();
+                bus.interrupts.set_joypad_request(true)
             }
             Event::KeyUp {
                 keycode: Some(code),

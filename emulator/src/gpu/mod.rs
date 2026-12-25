@@ -208,10 +208,7 @@ impl<'a> Gpu<'a> {
     }
 
     fn select_oam_objects(&mut self) {
-        for object in self.selected_oam_objects.iter_mut() {
-            *object = 0x0;
-        }
-
+        let mut selected_objects: [(u16, u8); 10] = [(0, 0); 10];
         let mut num_obj = 0;
 
         for address in (OAM_START_ADDRESS..OAM_END_ADDRESS).step_by(4) {
@@ -221,29 +218,32 @@ impl<'a> Gpu<'a> {
 
             let obj_size = if self.lcdc.get_obj_size() { 16 } else { 8 };
             let y_position = self.oam.fetch8(address).unwrap();
+            let x_position = self.oam.fetch8(address + 1).unwrap();
             if self.ly as i32 >= (y_position as i32 - 16)
                 && (self.ly as i32) < (y_position as i32 - 16 + obj_size)
             {
-                self.selected_oam_objects[num_obj] = address;
+                selected_objects[num_obj] = (address, x_position);
                 num_obj += 1;
             }
         }
+        selected_objects[..num_obj].sort_by_key(|o| o.1);
+
+        self.selected_oam_objects = selected_objects.map(|o| o.0);
     }
 
     fn render_pixel(&mut self, x: u8, y: u8) {
-        let (bg_color, bg_opaque) = self.get_bg_color(x, y);
-        let (win_color, win_opaque) = self.get_win_color(x, y);
-        let mut color = if win_opaque { win_color } else { bg_color };
-        let opaque = if win_opaque { true } else { bg_opaque };
+        let (mut color, color_index) = self
+            .get_win_color(x, y)
+            .unwrap_or_else(|| self.get_bg_color(x, y));
 
         if self.lcdc.get_obj_enable() {
-            color = self.get_obj_color(x, y, color, opaque);
+            color = self.get_obj_color(x, y, color, color_index);
         }
 
         self.display.render_pixel(x, y, color);
     }
 
-    fn get_obj_color(&mut self, x: u8, y: u8, color: DmgColor, bg_opaque: bool) -> DmgColor {
+    fn get_obj_color(&mut self, x: u8, y: u8, color: DmgColor, bg_index: u16) -> DmgColor {
         for address in self.selected_oam_objects {
             if address == 0x0 {
                 break;
@@ -260,10 +260,6 @@ impl<'a> Gpu<'a> {
             let bg_win_over_obj = (1 << 7) & attrs != 0;
             let is_large_obj = self.lcdc.get_obj_size();
             let height = if is_large_obj { 15 } else { 7 };
-
-            if bg_win_over_obj && bg_opaque && color != DmgColor::White {
-                continue;
-            }
 
             if x as i32 >= x_position
                 && (x as i32) < x_position + 8
@@ -297,6 +293,9 @@ impl<'a> Gpu<'a> {
 
                 let obj_color = self.get_line_pixel_color(tile_line, line_x as u8);
                 if obj_color != 0 {
+                    if bg_win_over_obj && bg_index != 0 {
+                        return color;
+                    }
                     return self.get_obj_palette_color(obj_color, obp_0);
                 }
             }
@@ -305,9 +304,9 @@ impl<'a> Gpu<'a> {
         color
     }
 
-    fn get_bg_color(&mut self, x: u8, y: u8) -> (DmgColor, bool) {
+    fn get_bg_color(&mut self, x: u8, y: u8) -> (DmgColor, u16) {
         if !self.lcdc.get_priority() {
-            return (DmgColor::White, false);
+            return (DmgColor::White, 0);
         }
         let tile_index = self.get_bg_tile_index(x, y);
         let pixel_x = ((x as u32 + self.scx as u32) % 8) as u8;
@@ -316,26 +315,23 @@ impl<'a> Gpu<'a> {
         let line_pixels = self.get_bg_tile_line(tile_index, pixel_y);
         let pixel_color = self.get_line_pixel_color(line_pixels, pixel_x);
 
-        (self.get_bg_palette_color(pixel_color), true)
+        (self.get_bg_palette_color(pixel_color), pixel_color)
     }
 
-    fn get_win_color(&mut self, x: u8, y: u8) -> (DmgColor, bool) {
+    fn get_win_color(&mut self, x: u8, y: u8) -> Option<(DmgColor, u16)> {
         if !self.lcdc.get_window_enable() {
-            return (DmgColor::White, false);
+            return None;
         }
 
-        let tile_index = self.get_win_tile_index(x, y);
-        if tile_index.is_none() {
-            return (DmgColor::White, false);
-        }
+        let tile_index = self.get_win_tile_index(x, y)?;
 
         let pixel_x = ((x as u32 + 7 - self.wx as u32) % 8) as u8;
         let pixel_y = ((y - self.wy) as u32 % 8) as u8;
 
-        let line_pixels = self.get_bg_tile_line(tile_index.unwrap(), pixel_y);
+        let line_pixels = self.get_bg_tile_line(tile_index, pixel_y);
         let pixel_color = self.get_line_pixel_color(line_pixels, pixel_x);
 
-        (self.get_bg_palette_color(pixel_color), true)
+        Some((self.get_bg_palette_color(pixel_color), pixel_color))
     }
 
     fn get_bg_tile_line(&mut self, tile_index: u8, line: u8) -> u16 {

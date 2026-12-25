@@ -147,10 +147,10 @@ impl CartridgeHeader {
 
         println!("{:#x}", buffer[0x13]);
 
-        let title = std::str::from_utf8(&buffer[0x0..=0xF]).unwrap();
+        let title = String::from_utf8_lossy(&buffer[0x0..=0xF]).into_owned();
 
         CartridgeHeader {
-            title: String::from_str(title).unwrap(),
+            title,
             version: CartridgeVariant::new(buffer[0x13]),
             rom_size: buffer[0x14],
             ram_size: buffer[0x15],
