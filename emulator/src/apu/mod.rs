@@ -140,6 +140,29 @@ impl<'a> Apu<'a> {
 
         self.frame_step = (self.frame_step + 1) % 8;
     }
+
+    fn set_enabled(&mut self, value: u8) {
+        self.audena = value & 0x80;
+        if self.audena == 0 {
+            let wave = self.channel_3.wave; // wave RAM survives power off
+            self.channel_1 = PulseChannel::new();
+            self.channel_2 = PulseChannel::new();
+            self.channel_3 = WaveChannel::new();
+            self.channel_3.wave = wave;
+            self.channel_4 = NoiseChannel::new();
+            self.audterm = 0;
+            self.audvol = 0;
+        }
+    }
+
+    fn status(&self) -> u8 {
+        self.audena
+        | 0x70 // unused bits read as 1
+        | self.channel_1.is_enabled() as u8
+        | (self.channel_2.is_enabled() as u8) << 1
+        | (self.channel_3.is_enabled() as u8) << 2
+        | (self.channel_4.is_enabled() as u8) << 3
+    }
 }
 
 impl<'a> FetchWrite for Apu<'a> {
@@ -147,7 +170,7 @@ impl<'a> FetchWrite for Apu<'a> {
         Ok(match address {
             AUDVOL_ADDRESS => self.audvol,
             AUDTERM_ADDRESS => self.audterm,
-            AUDENA_ADDRESS => self.audena,
+            AUDENA_ADDRESS => self.status(),
             _ => 0xFF,
         })
     }
@@ -178,7 +201,7 @@ impl<'a> FetchWrite for Apu<'a> {
             AUD4GO_ADDRESS => self.channel_4.set_go(value),
             AUDVOL_ADDRESS => self.audvol = value,
             AUDTERM_ADDRESS => self.audterm = value,
-            AUDENA_ADDRESS => self.audena = value,
+            AUDENA_ADDRESS => self.set_enabled(value),
             WAVE_START_ADDRESS..=WAVE_END_ADDRESS => {
                 let offset = address - WAVE_START_ADDRESS;
                 self.channel_3.wave[offset as usize] = value

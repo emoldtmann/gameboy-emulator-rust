@@ -225,11 +225,15 @@ impl PulseChannel {
     pub(super) fn set_sweep(&mut self, value: u8) {
         self.sweep_step = value & SWEEP_STEP_BITMASK;
         self.sweep_direction = if (value & SWEEP_DIRECTION_BITMASK) != 0 {
-            Direction::Increase
-        } else {
             Direction::Decrease
+        } else {
+            Direction::Increase
         };
         self.sweep_pace = (value & SWEEP_PACE_BITMASK) >> 4;
+    }
+
+    pub(super) fn is_enabled(&self) -> bool {
+        self.channel.enabled
     }
 
     fn swept_period(&self) -> u16 {
@@ -339,6 +343,10 @@ impl WaveChannel {
     pub(super) fn set_level(&mut self, value: u8) {
         self.channel.volume = (value >> 5) & 0b11;
     }
+
+    pub(super) fn is_enabled(&self) -> bool {
+        self.channel.enabled
+    }
 }
 
 pub(super) struct NoiseChannel {
@@ -443,6 +451,10 @@ impl NoiseChannel {
         if value & TRIGGER_BITMASK != 0 {
             self.trigger();
         }
+    }
+
+    pub(super) fn is_enabled(&self) -> bool {
+        self.channel.enabled
     }
 
     fn step_lfsr(&mut self) {
