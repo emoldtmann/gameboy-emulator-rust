@@ -35,7 +35,7 @@ impl Ram {
         Ok(value)
     }
 
-    pub fn write8_big(&mut self, address: u32, value: u8) -> std::io::Result<()> {
+    /*pub fn write8_big(&mut self, address: u32, value: u8) -> std::io::Result<()> {
         let address = address - self.address_offset as u32;
         (*self.buffer)[(address) as usize] = value;
 
@@ -51,7 +51,7 @@ impl Ram {
         (*self.buffer)[(address + 1) as usize] = val2;
 
         Ok(())
-    }
+    }*/
 }
 
 impl FetchWrite for Ram {

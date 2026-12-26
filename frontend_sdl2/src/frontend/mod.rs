@@ -7,11 +7,14 @@ use sdl2::{
     Sdl,
 };
 
-use self::{controller::Controller, display::Sdl2Display};
+use crate::frontend::gl_display::GlDisplay;
+
+use self::controller::Controller;
 
 pub mod audio;
 pub mod controller;
 pub mod display;
+pub mod gl_display;
 
 #[allow(dead_code)]
 pub enum FrontendStatus {
@@ -27,7 +30,6 @@ pub struct Frontend {
 impl Frontend {
     pub fn new() -> Self {
         let sdl_context = sdl2::init().unwrap();
-        Sdl2Display::new(&sdl_context);
         let controller = Controller::new();
         Frontend {
             context: sdl_context,
@@ -56,8 +58,8 @@ impl Frontend {
         FrontendStatus::Ok
     }
 
-    pub fn new_display(&self, sdl: &sdl2::Sdl) -> Sdl2Display {
-        Sdl2Display::new(sdl)
+    pub fn new_display(&self, sdl: &sdl2::Sdl) -> GlDisplay {
+        GlDisplay::new(sdl)
     }
 
     pub fn get_sdl_context(&self) -> &sdl2::Sdl {

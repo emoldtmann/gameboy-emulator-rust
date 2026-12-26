@@ -54,9 +54,8 @@ fn main() {
 
         cycles -= GRANULARITY;
 
-        match frontend.update(&mut bus) {
-            FrontendStatus::Quit => break 'running,
-            _ => {}
+        if let FrontendStatus::Quit = frontend.update(&mut bus) {
+            break 'running;
         }
     }
 }

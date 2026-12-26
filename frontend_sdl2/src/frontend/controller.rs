@@ -20,10 +20,10 @@ impl Controller {
                     Keycode::Right => buttons.set_right(true),
                     Keycode::Up => buttons.set_up(true),
                     Keycode::Down => buttons.set_down(true),
-                    Keycode::A => buttons.set_start(true),
-                    Keycode::S => buttons.set_select(true),
-                    Keycode::X => buttons.set_a(true),
-                    Keycode::Y => buttons.set_b(true),
+                    Keycode::A => buttons.set_a(true),
+                    Keycode::S => buttons.set_b(true),
+                    Keycode::X => buttons.set_start(true),
+                    Keycode::Y => buttons.set_select(true),
                     _ => {}
                 };
                 bus.interrupts.set_joypad_request(true)
@@ -37,10 +37,10 @@ impl Controller {
                     Keycode::Right => buttons.set_right(false),
                     Keycode::Up => buttons.set_up(false),
                     Keycode::Down => buttons.set_down(false),
-                    Keycode::A => buttons.set_start(false),
-                    Keycode::S => buttons.set_select(false),
-                    Keycode::X => buttons.set_a(false),
-                    Keycode::Y => buttons.set_b(false),
+                    Keycode::A => buttons.set_a(false),
+                    Keycode::S => buttons.set_b(false),
+                    Keycode::X => buttons.set_start(false),
+                    Keycode::Y => buttons.set_select(false),
                     _ => {}
                 };
 

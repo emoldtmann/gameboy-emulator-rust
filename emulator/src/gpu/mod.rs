@@ -13,6 +13,10 @@ use self::registers::{Mode, LCDC, STAT};
 
 mod registers;
 
+pub const SCREEN_WIDTH: u8 = 160;
+pub const SCREEN_HEIGHT: u8 = 144;
+pub const SCREEN_PIXELS: usize = SCREEN_WIDTH as usize * SCREEN_HEIGHT as usize;
+
 const OAM_CYCLES: u32 = 80;
 const VRAM_CYCLES: u32 = 172;
 const HBLANK_CYCLES: u32 = 204;
@@ -43,7 +47,8 @@ const TILE_MAP_BLOCK_1_ADDRESS: u16 = 0x9C00;
 
 const TILE_LEN: u8 = 16;
 
-#[derive(PartialEq)]
+#[repr(u8)]
+#[derive(PartialEq, Clone, Copy, bytemuck::NoUninit)]
 pub enum DmgColor {
     White,
     LightGrey,
@@ -52,12 +57,12 @@ pub enum DmgColor {
 }
 
 pub trait Display {
-    fn render_pixel(&mut self, x: u8, y: u8, dmg_color: DmgColor);
-    fn present(&mut self);
+    fn present(&mut self, frame_buffer: &[DmgColor; SCREEN_PIXELS]);
 }
 
 pub struct Gpu<'a> {
     display: &'a mut dyn Display,
+    frame_buffer: [DmgColor; SCREEN_PIXELS],
     vram: Ram,
     oam: Ram,
     modeclock: u32,
@@ -81,6 +86,7 @@ impl<'a> Gpu<'a> {
         let vram: Ram = Ram::new(0x2000, VRAM_START_ADDRESS);
         let oam: Ram = Ram::new(0xA0, OAM_START_ADDRESS);
         Gpu {
+            frame_buffer: [DmgColor::White; SCREEN_PIXELS],
             display,
             vram,
             oam,
@@ -192,7 +198,7 @@ impl<'a> Gpu<'a> {
     }
 
     fn present_image(&mut self) {
-        self.display.present();
+        self.display.present(&self.frame_buffer);
     }
 
     fn render_line(&mut self) {
@@ -240,7 +246,7 @@ impl<'a> Gpu<'a> {
             color = self.get_obj_color(x, y, color, color_index);
         }
 
-        self.display.render_pixel(x, y, color);
+        self.frame_buffer[x as usize + (y as usize * SCREEN_WIDTH as usize)] = color;
     }
 
     fn get_obj_color(&mut self, x: u8, y: u8, color: DmgColor, bg_index: u16) -> DmgColor {

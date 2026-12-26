@@ -17,7 +17,8 @@ impl AudioCallback for Playback {
     type Channel = f32;
 
     fn callback(&mut self, out: &mut [f32]) {
-        for frame in out.chunks_exact_mut(2) {
+        let (chunks, _) = out.as_chunks_mut::<2>();
+        for frame in chunks {
             // Repeat the last frame if the emulator is too slow
             if let Ok(next) = self.frames.try_recv() {
                 self.last = next;
